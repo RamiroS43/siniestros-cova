@@ -1,0 +1,64 @@
+# Dependencias
+node_modules/
+
+# Builds
+dist/
+build/
+coverage/
+
+# Variables de entorno (solo se versionan los .env.example)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Archivos subidos en desarrollo local
+backend/uploads/
+backend/.r2-demo/
+
+# Editor / SO
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code (config local)
+.claude/settings.local.json 
+.claude/*.local.*
+
+# Información sensible y archivos locales
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.dump
+*.backup
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+.npmrc
+.netrc
+.ssh/
+.aws/
+credentials.json
+service-account*.json
+*service_account*.json
+backups/
+backups_locales/
+uploads/
+certbot_certs/
+certbot_www/
+secrets/
+tmp/
+output/
+*.har
+*.log

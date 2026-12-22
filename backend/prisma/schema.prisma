@@ -1,0 +1,650 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TipoUsuario {
+  GESTOR
+  ADMINISTRADOR
+  SUPER_ADMINISTRADOR
+}
+
+enum TipoNotificacion {
+  DOCUMENTO_NUEVO
+  NOVEDAD_CARGADA
+  CAMBIO_ESTADO
+  MENSAJE_NUEVO
+  ASIGNACION_SINIESTRO
+  REASIGNACION_SINIESTRO
+  /// La tarea programada de demoras (E5-10): 72 horas sin movimiento
+  CASO_DEMORADO
+  /// …y 7 días sin movimiento (el semáforo en rojo)
+  CASO_EN_ALERTA
+}
+
+// La descripción de cada evento la arma src/modules/historial/historial.textos.ts
+// (texto legible, sin guardar ids ni datos estructurados del cambio).
+enum TipoEventoHistorial {
+  MENSAJE
+  NOVEDAD
+  DOCUMENTO
+  ASIGNACION
+  REASIGNACION
+  CAMBIO_ESTADO
+  MODIFICACION_DATOS
+  BAJA_SINIESTRO
+  REACTIVACION_SINIESTRO
+  VEHICULO
+  PERSONA
+  ABOGADO
+  PERITO
+  ALTA_SINIESTRO
+}
+
+enum TipoPerito {
+  CESVI
+  MEDICO
+}
+
+enum RolAccidente {
+  TERCERO
+  ASEGURADO
+}
+
+enum UsoVehiculo {
+  COMERCIAL
+  PARTICULAR
+  TRANSPORTE_PASAJEROS
+}
+
+enum TipoLesion {
+  LEVE
+  MODERADA
+  GRAVE
+  MUERTE
+}
+
+// Las bajas y restauraciones actualizan eliminado y fechaBaja juntos.
+// Prisma no filtra bajas automaticamente. Ver README.md de esta carpeta.
+// Restrict preserva las referencias ante borrados fisicos o cambios de PK.
+model Pais {
+  id        Int       @id @default(autoincrement())
+  nombre    String    @unique
+  eliminado Boolean   @default(false)
+  fechaBaja DateTime? @db.Timestamptz(3)
+
+  provincias Provincia[]
+}
+
+model Provincia {
+  id        Int       @id @default(autoincrement())
+  nombre    String
+  idPais    Int
+  eliminado Boolean   @default(false)
+  fechaBaja DateTime? @db.Timestamptz(3)
+
+  pais        Pais        @relation(fields: [idPais], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  direcciones Direccion[]
+
+  // El índice único (idPais primero) también sirve para buscar por país.
+  @@unique([idPais, nombre])
+}
+
+model Direccion {
+  id               Int       @id @default(autoincrement())
+  localidad        String?
+  calle            String?
+  pisoDepartamento String?
+  codigoPostal     String?
+  idProvincia      Int?
+  eliminado        Boolean   @default(false)
+  fechaBaja        DateTime? @db.Timestamptz(3)
+
+  provincia          Provincia?          @relation(fields: [idProvincia], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  usuarios           Usuario[]
+  siniestros         Siniestro[]
+  perito             Perito?
+  personaInvolucrada PersonaInvolucrada?
+
+  @@index([idProvincia])
+}
+
+model Usuario {
+  id             Int         @id @default(autoincrement())
+  nombres        String
+  apellidos      String
+  documento      String
+  telefono       String
+  email          String      @unique
+  /// Solo hash seguro; la autenticacion debe excluir usuarios eliminados.
+  contrasena     String
+  tipoUsuario    TipoUsuario
+  idDireccion    Int
+  ultimaConexion DateTime?   @db.Timestamptz(3)
+  eliminado      Boolean     @default(false)
+  fechaBaja      DateTime?   @db.Timestamptz(3)
+
+  direccion             Direccion               @relation(fields: [idDireccion], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documentosPlantilla   DocumentoPlantilla[]
+  notificaciones        Notificacion[]
+  eventosHistorial      HistorialSiniestro[]
+  mensajes              MensajeChat[]
+  lecturasMensajes      LecturaMensajeChat[]
+  documentosSiniestro   DocumentoSiniestro[]
+  documentosDadosDeBaja DocumentoSiniestro[]    @relation("BajaDocumentoSiniestro")
+  novedadesSiniestro    NovedadSiniestro[]
+  siniestros            Siniestro[]
+  sesiones              Sesion[]
+  recuperacion          RecuperacionContrasena?
+
+  @@index([idDireccion])
+}
+
+/// Sesión iniciada (RNF-08). La cookie lleva un token al azar; acá solo se guarda su hash SHA-256, así que
+/// con una copia de la base no se puede entrar. Vence tras SESSION_TTL_HOURS sin actividad: cada pedido
+/// corre fechaVencimiento. Cerrar sesión o dar de baja al usuario borra las filas.
+model Sesion {
+  id               Int      @id @default(autoincrement())
+  tokenHash        String   @unique
+  idUsuario        Int
+  fechaCreacion    DateTime @default(now()) @db.Timestamptz(3)
+  ultimaActividad  DateTime @default(now()) @db.Timestamptz(3)
+  fechaVencimiento DateTime @db.Timestamptz(3)
+  ip               String?
+  navegador        String?
+
+  usuario Usuario @relation(fields: [idUsuario], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([idUsuario])
+  @@index([fechaVencimiento])
+}
+
+model DocumentoPlantilla {
+  id             Int       @id @default(autoincrement())
+  nombreOriginal String
+  encabezado     String
+  descripcion    String    @default("")
+  tamanoBytes    BigInt?
+  /// Clave relativa de R2 (entorno/plantillas/uuid.ext), nunca una URL completa.
+  urlArchivo     String
+  tipoExtension  String
+  fechaCarga     DateTime  @default(now()) @db.Timestamptz(3)
+  idUsuario      Int
+  eliminado      Boolean   @default(false)
+  fechaBaja      DateTime? @db.Timestamptz(3)
+
+  usuario Usuario @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([idUsuario])
+}
+
+model Notificacion {
+  id               Int              @id @default(autoincrement())
+  mensaje          String
+  leida            Boolean
+  revisada         Boolean
+  fechaCreacion    DateTime         @default(now()) @db.Timestamptz(3)
+  idUsuario        Int
+  idSiniestro      Int
+  tipoNotificacion TipoNotificacion
+  eliminado        Boolean          @default(false)
+  fechaBaja        DateTime?        @db.Timestamptz(3)
+
+  usuario   Usuario   @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestro Siniestro @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Índice único parcial Notificacion_chat_pendiente_unico en la migración 20261111190000.
+  // Solo MENSAJE_NUEVO visible y sin leer: una fila por (idUsuario, idSiniestro).
+  @@index([idUsuario, eliminado, leida, fechaCreacion])
+  @@index([idSiniestro])
+}
+
+model HistorialSiniestro {
+  id               Int                 @id @default(autoincrement())
+  tipoEvento       TipoEventoHistorial
+  descripcion      String
+  fechaEvento      DateTime            @default(now()) @db.Timestamptz(3)
+  idSiniestro      Int
+  idUsuario        Int
+  /// Nombre y rol de quien lo hizo, tal como eran en ese momento (E5-09). Los completa la base al registrar el evento
+  /// (trigger de la migración historial_autor); la ficha muestra estos y no los actuales del usuario.
+  autorNombre      String?
+  autorTipoUsuario TipoUsuario?
+  eliminado        Boolean             @default(false)
+  fechaBaja        DateTime?           @db.Timestamptz(3)
+
+  siniestro Siniestro @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  usuario   Usuario   @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([idSiniestro, eliminado, fechaEvento])
+  @@index([idUsuario])
+}
+
+/// Mensajes del chat del siniestro (CU-10 1.h, E7-02). No se editan ni se borran desde el sistema: solo se van
+/// con el borrado físico del siniestro (RF-27). eliminado y fechaBaja quedan sin uso.
+model MensajeChat {
+  id               Int          @id @default(autoincrement())
+  fechaEnvio       DateTime     @default(now()) @db.Timestamptz(3)
+  contenidoMensaje String
+  /// Nombre y apellido de quien lo envió, tal como era en ese momento
+  autor            String
+  /// Su tipo de usuario en ese momento
+  tipoUsuarioAutor TipoUsuario?
+  /// Identificador de cada envío del formulario: si se reintenta después de perder la respuesta, no se duplica
+  claveEnvio       String?      @unique
+  idUsuario        Int
+  idSiniestro      Int
+  eliminado        Boolean      @default(false)
+  fechaBaja        DateTime?    @db.Timestamptz(3)
+
+  usuario   Usuario              @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestro Siniestro            @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lecturas  LecturaMensajeChat[]
+
+  @@index([idUsuario])
+  @@index([idSiniestro, eliminado, fechaEnvio])
+}
+
+// Una lectura por mensaje y usuario, incluso si fue dada de baja logicamente.
+model LecturaMensajeChat {
+  id            Int       @id @default(autoincrement())
+  idMensajeChat Int
+  idUsuario     Int
+  fechaLeido    DateTime  @db.Timestamptz(3)
+  eliminado     Boolean   @default(false)
+  fechaBaja     DateTime? @db.Timestamptz(3)
+
+  mensajeChat MensajeChat @relation(fields: [idMensajeChat], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  usuario     Usuario     @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([idMensajeChat, idUsuario])
+  @@index([idUsuario, eliminado])
+}
+
+model DocumentoSiniestro {
+  id                    Int       @id @default(autoincrement())
+  /// Identifica una carga para no duplicar documentos cuando se reintenta una respuesta perdida.
+  idCarga               String?   @unique @db.Uuid
+  hashContenido         String?   @db.VarChar(64)
+  /// Archivo principal y miniatura privados. La clave de vista solo se conserva para imágenes v1.
+  claveImagenOptimizada String?
+  claveMiniatura        String?
+  anchoOriginal         Int?
+  altoOriginal          Int?
+  anchoImagen           Int?
+  altoImagen            Int?
+  tamanoOptimizadoBytes BigInt?
+  nombreOriginal        String
+  /// Clave relativa de R2 (entorno/siniestros/numero/poliza/uuid.ext), nunca una URL firmada.
+  urlArchivoSinDominio  String
+  tipoExtension         String
+  mimeType              String
+  /// Tamaño real del archivo guardado, después de la compresión si corresponde.
+  tamanoBytes           BigInt
+  fechaCarga            DateTime  @default(now()) @db.Timestamptz(3)
+  idUsuario             Int
+  idSiniestro           Int
+  eliminado             Boolean   @default(false)
+  fechaBaja             DateTime? @db.Timestamptz(3)
+
+  motivoBaja    String?   @db.VarChar(1000)
+  idUsuarioBaja Int?
+  usuarioBaja   Usuario?  @relation("BajaDocumentoSiniestro", fields: [idUsuarioBaja], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  usuario       Usuario   @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestro     Siniestro @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([idUsuarioBaja])
+  @@index([idUsuario])
+  @@index([idSiniestro, eliminado, fechaCarga])
+}
+
+model NovedadSiniestro {
+  id               Int          @id @default(autoincrement())
+  descripcion      String
+  /// Nombre y apellido de quien la cargó, tal como era en ese momento: es lo que muestra la ficha, aunque
+  /// después cambie su perfil
+  autor            String
+  /// Su tipo de usuario en ese momento (E5-08). Vacío en las anteriores a E5-08: no se registraba
+  tipoUsuarioAutor TipoUsuario?
+  fechaCarga       DateTime     @default(now()) @db.Timestamptz(3)
+  /// Quien la cargó (E5-08). En las anteriores, solo si el nombre guardado es el de un único usuario (migración
+  /// novedades_autor_historico); si no, queda vacío. Las novedades no se editan ni se borran desde el sistema;
+  /// solo se van con el borrado físico del siniestro.
+  idUsuario        Int?
+  /// Identificador de cada envío del formulario: si se reintenta después de perder la respuesta, no se duplica
+  claveEnvio       String?      @unique
+  idSiniestro      Int
+  eliminado        Boolean      @default(false)
+  fechaBaja        DateTime?    @db.Timestamptz(3)
+
+  usuario   Usuario?  @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestro Siniestro @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([idUsuario])
+  @@index([idSiniestro, eliminado, fechaCarga])
+}
+
+model Perito {
+  id             Int        @id @default(autoincrement())
+  nombre         String
+  fechaSolicitud DateTime   @db.Timestamptz(3)
+  cerrado        Boolean
+  idSiniestro    Int
+  tipoPerito     TipoPerito
+  telefono       String?
+  email          String?
+  fechaCierre    DateTime?  @db.Timestamptz(3)
+  idDireccion    Int?       @unique
+  eliminado      Boolean    @default(false)
+  fechaBaja      DateTime?  @db.Timestamptz(3)
+  /// Cuántas veces se modificó desde la ficha: un formulario abierto antes del último cambio no lo pisa (E5-07)
+  revision       Int        @default(0)
+
+  siniestro Siniestro  @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  direccion Direccion? @relation(fields: [idDireccion], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // Un perito activo de cada tipo por siniestro: índice parcial "Perito_tipo_activo_key", creado a mano en la
+  // migración 20261104130000_abogados_peritos_concurrencia (Prisma no declara índices parciales). Falla con P2002.
+
+  @@index([idSiniestro])
+}
+
+model Aseguradora {
+  id        Int       @id @default(autoincrement())
+  nombre    String
+  eliminado Boolean   @default(false)
+  fechaBaja DateTime? @db.Timestamptz(3)
+
+  // Nombre único sin distinguir mayúsculas ni espacios de borde: índice de expresión en 20261105130000_maestros_unicos.
+  ajustadores Ajustador[]
+  vehiculos   Vehiculo[]
+  siniestros  Siniestro[]
+}
+
+model Ajustador {
+  id            Int       @id @default(autoincrement())
+  nombres       String
+  apellidos     String
+  email         String
+  telefono      String
+  idAseguradora Int
+  eliminado     Boolean   @default(false)
+  fechaBaja     DateTime? @db.Timestamptz(3)
+
+  // Email único sin distinguir mayúsculas ni espacios de borde: índice de expresión en 20261105130000_maestros_unicos.
+  aseguradora Aseguradora @relation(fields: [idAseguradora], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestros  Siniestro[]
+
+  @@index([idAseguradora])
+}
+
+model Abogado {
+  id              Int       @id @default(autoincrement())
+  nombreCompleto  String
+  telefono        String?
+  numeroMatricula String?
+  email           String?
+  eliminado       Boolean   @default(false)
+  fechaBaja       DateTime? @db.Timestamptz(3)
+  /// Cuántas veces se modificó desde la ficha, incluido a quién representa (E5-07)
+  revision        Int       @default(0)
+
+  personasInvolucradas PersonaInvolucrada[]
+}
+
+model Vehiculo {
+  id                Int           @id @default(autoincrement())
+  dominio           String
+  marca             String?
+  modelo            String?
+  version           String?
+  acreedorPrendario String?
+  numeroChasis      String?
+  anio              Int?          @db.SmallInt
+  numeroMotor       String?
+  tipo              String?
+  descripcionDanos  String?
+  color             String?
+  idAseguradora     Int?
+  rolAccidente      RolAccidente?
+  uso               UsoVehiculo?
+  /// El siniestro al que pertenece, aunque no tenga titular ni ocupantes cargados (CU-09 11.a)
+  idSiniestro       Int
+  eliminado         Boolean       @default(false)
+  fechaBaja         DateTime?     @db.Timestamptz(3)
+  /// Cuántas veces se modificó desde la ficha: un formulario abierto antes del último cambio no lo pisa (E5-06)
+  revision          Int           @default(0)
+
+  aseguradora          Aseguradora?         @relation(fields: [idAseguradora], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  siniestro            Siniestro            @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  personasInvolucradas PersonaInvolucrada[]
+  // Dominio único entre los vehículos activos del siniestro, sin espacios ni guiones y sin distinguir mayúsculas:
+  // índice parcial "Vehiculo_dominio_activo_key", creado a mano en la migración 20261104120000_partes_concurrencia
+  // (Prisma no declara índices parciales ni sobre expresiones). Un repetido falla con P2002.
+
+  @@index([idAseguradora])
+  @@index([idSiniestro])
+}
+
+model TipoDocumento {
+  id        Int       @id @default(autoincrement())
+  nombre    String    @unique
+  eliminado Boolean   @default(false)
+  fechaBaja DateTime? @db.Timestamptz(3)
+
+  personasInvolucradas PersonaInvolucrada[]
+}
+
+model PersonaInvolucrada {
+  id                        Int         @id @default(autoincrement())
+  idSiniestro               Int
+  nombreCompletoRazonSocial String?
+  estadoCivil               String?
+  documento                 String?
+  sexo                      String?
+  telefono                  String?
+  email                     String?
+  numeroPermisoConducir     String?
+  descripcionLesiones       String?
+  fechaNacimiento           DateTime?   @db.Date
+  esOcupante                Boolean?
+  fechaVencimientoCarnet    DateTime?   @db.Date
+  esPropietario             Boolean?
+  relacionPropietario       String?
+  rolEnVehiculo             String?
+  rolSinVehiculo            String?
+  idDireccion               Int?        @unique
+  idAbogado                 Int?
+  idTipoDocumento           Int?
+  idVehiculo                Int?
+  tipoLesion                TipoLesion?
+  eliminado                 Boolean     @default(false)
+  fechaBaja                 DateTime?   @db.Timestamptz(3)
+  /// Cuántas veces se modificó desde la ficha: un formulario abierto antes del último cambio no lo pisa (E5-06)
+  revision                  Int         @default(0)
+
+  siniestro     Siniestro      @relation(fields: [idSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  direccion     Direccion?     @relation(fields: [idDireccion], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  abogado       Abogado?       @relation(fields: [idAbogado], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tipoDocumento TipoDocumento? @relation(fields: [idTipoDocumento], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vehiculo      Vehiculo?      @relation(fields: [idVehiculo], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // Un titular activo por vehículo: índice parcial "PersonaInvolucrada_titular_activo_key", creado a mano en la
+  // migración 20261104120000_partes_concurrencia (Prisma no declara índices parciales). Un segundo falla con P2002.
+
+  @@index([idSiniestro])
+  @@index([idAbogado])
+  @@index([idTipoDocumento])
+  @@index([idVehiculo])
+}
+
+model EstadoSiniestro {
+  id          Int       @id @default(autoincrement())
+  nombre      String    @unique
+  descripcion String
+  /// Estado final del caso (solo "Cierre enviado"). Las reglas de negocio usan esta bandera, no el nombre.
+  esCierre    Boolean   @default(false)
+  eliminado   Boolean   @default(false)
+  fechaBaja   DateTime? @db.Timestamptz(3)
+
+  siniestros Siniestro[]
+}
+
+enum ResultadoCierre {
+  ACUERDO_PAGO
+  RECHAZO
+  DESISTIMIENTO
+  DERIVACION_JUICIO
+}
+
+// Documento oficial único por período; los de prueba llevan su propia clave. R2 solo contiene el PDF.
+model InformeMensual {
+  id                 String                @id @default(uuid()) @db.Uuid
+  clavePeriodo       String                @unique
+  periodo            String                @db.VarChar(7)
+  prueba             Boolean               @default(false)
+  estado             String                @default("PENDIENTE")
+  fechaCreacion      DateTime              @default(now()) @db.Timestamptz(3)
+  fechaActualizacion DateTime              @updatedAt @db.Timestamptz(3)
+  datos              Json?
+  clavePdf           String?
+  tamanoBytes        Int?
+  correoEnviado      DateTime?             @db.Timestamptz(3)
+  destinatario       String?
+  intentosFallidos   Int                   @default(0)
+  proximoIntento     DateTime?             @db.Timestamptz(3)
+  envioHasta         DateTime?             @db.Timestamptz(3)
+  envios             InformeMensualEnvio[]
+  error              String?
+  idSolicitante      Int?
+
+  @@index([periodo, fechaCreacion])
+}
+
+// Actividad de solo lectura del dashboard: conserva instantáneas aunque se elimine el expediente.
+model ActividadSiniestro {
+  id                    Int          @id @default(autoincrement())
+  /// Referencia histórica, sin FK: sobrevive al borrado del historial particular.
+  idHistorial           Int?         @unique
+  idSiniestroReferencia Int
+  numeroSiniestro       String
+  tipoEvento            String
+  descripcion           String
+  fechaEvento           DateTime     @default(now()) @db.Timestamptz(3)
+  idAutor               Int?
+  autorNombre           String
+  autorTipoUsuario      TipoUsuario?
+  /// Solo para abrir la ficha mientras exista. El borrado la deja en null, conserva la instantánea.
+  idSiniestro           Int?
+  siniestro             Siniestro?   @relation(fields: [idSiniestro], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  @@index([fechaEvento, id])
+  @@index([idSiniestroReferencia])
+  @@index([idSiniestro])
+}
+
+model InformeMensualEnvio {
+  id        String         @id @default(uuid()) @db.Uuid
+  idInforme String         @db.Uuid
+  /// Referencia histórica: la entrega se conserva aunque el usuario deje de estar activo.
+  idUsuario Int?
+  email     String
+  enviadoEn DateTime       @db.Timestamptz(3)
+  informe   InformeMensual @relation(fields: [idInforme], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([idInforme, email])
+}
+
+// Registro estadístico mínimo e independiente del expediente: sobrevive al borrado físico.
+// Los triggers lo escriben en la misma transacción de cada operación. No contiene documentos ni mensajes.
+model RegistroEstadisticoSiniestro {
+  id            BigInt   @id @default(autoincrement())
+  idSiniestro   Int
+  fechaRegistro DateTime @default(now()) @db.Timestamptz(3)
+  fechaEvento   DateTime @db.Timestamptz(3)
+  evento        String
+  idAutor       Int?
+  datos         Json
+
+  @@index([idSiniestro, fechaRegistro, id])
+  @@index([fechaEvento, evento])
+}
+
+model Siniestro {
+  /// Carpeta lógica reservada para documentos; el adaptador antepone dev/ o produccion/.
+  /// Se conserva al modificar los números para no perder ni dispersar archivos.
+  carpetaR2             String?          @unique
+  id                    Int              @id @default(autoincrement())
+  /// Control de cambios simultáneos de los datos del caso; no cuenta como movimiento.
+  revision              Int              @default(0)
+  numeroSiniestro       String
+  montoReclamado        Decimal?         @db.Decimal(16, 2)
+  montoAcordado         Decimal?         @db.Decimal(16, 2)
+  moneda                String           @default("ARS") @db.VarChar(3)
+  resultadoCierre       ResultadoCierre?
+  numeroPoliza          String
+  fechaAsignacion       DateTime         @db.Timestamptz(3)
+  menorEdadInvolucrado  Boolean
+  idEstadoSiniestro     Int
+  idAseguradora         Int
+  idUsuario             Int
+  fechaOcurrencia       DateTime?        @db.Date
+  horaOcurrencia        DateTime?        @db.Time
+  inicioVigencia        String?
+  sucursal              String?
+  causa                 String?
+  fechaCierre           DateTime?        @db.Timestamptz(3)
+  /// Cuándo se movió el caso por última vez (RF-19, E5-10): cambio de estado, novedad, documento o cierre de pericia.
+  /// La demora (72 horas) y el semáforo se calculan al consultar, desde acá; no se guardan.
+  fechaUltimoMovimiento DateTime?        @db.Timestamptz(3)
+  idAjustador           Int?
+  idDireccion           Int?
+  eliminado             Boolean          @default(false)
+  fechaBaja             DateTime?        @db.Timestamptz(3)
+  /// Impide nuevas operaciones mientras se eliminan los archivos externos; permite reintentar fallos.
+  eliminacionEnCurso    Boolean          @default(false)
+
+  estadoSiniestro      EstadoSiniestro      @relation(fields: [idEstadoSiniestro], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  aseguradora          Aseguradora          @relation(fields: [idAseguradora], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  usuario              Usuario              @relation(fields: [idUsuario], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ajustador            Ajustador?           @relation(fields: [idAjustador], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  direccion            Direccion?           @relation(fields: [idDireccion], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  notificaciones       Notificacion[]
+  eventosHistorial     HistorialSiniestro[]
+  actividadDashboard   ActividadSiniestro[]
+  mensajes             MensajeChat[]
+  documentos           DocumentoSiniestro[]
+  vehiculos            Vehiculo[]
+  novedades            NovedadSiniestro[]
+  peritos              Perito[]
+  personasInvolucradas PersonaInvolucrada[]
+  // Único por aseguradora sin distinguir mayúsculas: índice "Siniestro_idAseguradora_numeroSiniestro_key" sobre
+  // (idAseguradora, lower(numeroSiniestro)), creado a mano en la migración 20261028120000_numero_siniestro_unico
+  // (Prisma no declara índices sobre expresiones). Un alta repetida falla con P2002.
+
+  @@index([idEstadoSiniestro, eliminado])
+  @@index([idAseguradora, eliminado])
+  @@index([idUsuario, eliminado])
+  @@index([idAjustador])
+  @@index([idDireccion])
+  @@index([numeroSiniestro])
+}
+
+/// Una recuperación vigente por usuario. Sólo hashes de desafíos/tokens y del código vinculado al desafío.
+model RecuperacionContrasena {
+  id                Int       @id @default(autoincrement())
+  idUsuario         Int       @unique
+  tokenHash         String    @unique
+  codigoHash        String?
+  intentos          Int       @default(0)
+  fechaCreacion     DateTime  @default(now()) @db.Timestamptz(3)
+  fechaVencimiento  DateTime  @db.Timestamptz(3)
+  fechaVerificacion DateTime? @db.Timestamptz(3)
+  usuario           Usuario   @relation(fields: [idUsuario], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([fechaVencimiento])
+}
