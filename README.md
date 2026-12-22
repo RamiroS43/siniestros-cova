@@ -3,7 +3,9 @@
 Aplicación web responsiva para gestionar siniestros: aseguradoras, ajustadores, usuarios, la ficha del caso
 (vehículos, personas, abogados, peritos), novedades, documentos, chat interno, notificaciones e informes mensuales.
 
-La documentación técnica está en [`docs/`](docs/). Los documentos privados del cliente y los mockups originales no se incluyen en esta copia.
+Proyecto desarrollado en conjunto con un equipo para un cliente.
+
+La documentación técnica está en [`docs/`](docs/). Los documentos privados del cliente y los mockups originales no se publican en este repositorio.
 
 **Cómo trabajamos** (programar un módulo, migraciones y deploy a producción):
 [`docs/flujo-de-trabajo.md`](docs/flujo-de-trabajo.md).
@@ -153,8 +155,8 @@ máquina, usar un túnel SSH (`ssh -L 5432:127.0.0.1:5432 usuario@IP`) y conecta
 Pendiente para producción real: dominio propio y bucket de documentos de producción.
 
 
-## Acerca de esta copia
+## Desarrollo en equipo
 
-Copia personal de Ramiro Sonzogni del proyecto desarrollado en equipo, a partir de [JuanCarriles/siniestros-cova](https://github.com/JuanCarriles/siniestros-cova). Se mantienen los créditos del equipo; esta copia no implica autoría exclusiva.
+Desarrollé este sistema en conjunto con un equipo, participando en el frontend, el backend y la integración de funcionalidades para la gestión de siniestros.
 
-Se publica el código y las migraciones de estructura, con un historial nuevo. No contiene datos de la base, archivos de usuarios, copias de seguridad, credenciales de servicios ni el documento privado de diseño del cliente. Los datos de las seeds y fixtures son ficticios para pruebas locales. Los `.env.example` contienen ejemplos sin claves de servicios.
+El repositorio contiene el código y las migraciones de estructura. No incluye datos de la base, archivos de usuarios, respaldos, credenciales de servicios ni el documento privado de diseño del cliente. Los datos de las seeds y fixtures son ficticios para pruebas locales. Los `.env.example` contienen ejemplos sin claves de servicios.
